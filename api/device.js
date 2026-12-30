@@ -19,6 +19,8 @@ function authorized(req) {
   return crypto.timingSafeEqual(hash(req.headers.authorization || ''), hash(`Bearer ${key}`));
 }
 
+// All device actions take &device=<name>
+// GET  ?action=devices   -> names of phones that have checked in
 // GET  ?action=location  -> dashboard reads last location
 // GET  ?action=poll      -> phone fetches and clears the pending command
 // POST ?action=command   -> dashboard sends {command}
@@ -28,21 +30,28 @@ module.exports = async (req, res) => {
   if (!authorized(req)) return res.status(401).json({ error: 'Unauthorized' });
   const { action } = req.query;
   const body = req.body || {};
+  const device = req.query.device || 'phone';
+  if (!/^[A-Za-z0-9 _-]{1,32}$/.test(device)) return res.status(400).json({ error: 'Bad device name' });
+  const k = (name) => `${name}:${device}`;
   try {
+    if (req.method === 'GET' && action === 'devices') {
+      return res.json({ devices: (await redis('SMEMBERS', 'devices')).sort() });
+    }
     if (req.method === 'GET' && action === 'location') {
-      const raw = await redis('GET', 'location');
-      const seen = await redis('GET', 'seen');
+      const raw = await redis('GET', k('location'));
+      const seen = await redis('GET', k('seen'));
       return res.json({ location: raw ? JSON.parse(raw) : null, seen: Number(seen) || null });
     }
     if (req.method === 'GET' && action === 'poll') {
-      await redis('SET', 'seen', Date.now());
-      return res.json({ command: await redis('GETDEL', 'command') });
+      await redis('SADD', 'devices', device);
+      await redis('SET', k('seen'), Date.now());
+      return res.json({ command: await redis('GETDEL', k('command')) });
     }
     if (req.method === 'POST' && action === 'command') {
       if (!['locate', 'ring'].includes(body.command)) {
         return res.status(400).json({ error: 'Unknown command' });
       }
-      await redis('SET', 'command', body.command, 'EX', 600);
+      await redis('SET', k('command'), body.command, 'EX', 600);
       return res.json({ ok: true });
     }
     if (req.method === 'POST' && action === 'location') {
@@ -50,7 +59,7 @@ module.exports = async (req, res) => {
       if (![lat, lng, accuracy, battery].every(Number.isFinite)) {
         return res.status(400).json({ error: 'Bad location' });
       }
-      await redis('SET', 'location', JSON.stringify({ lat, lng, accuracy, battery, time: Date.now() }));
+      await redis('SET', k('location'), JSON.stringify({ lat, lng, accuracy, battery, time: Date.now() }));
       return res.json({ ok: true });
     }
     return res.status(404).json({ error: 'Not found' });
