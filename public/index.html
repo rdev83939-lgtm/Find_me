@@ -6,13 +6,14 @@
 <title>Find My Device</title>
 <style>
   body{font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;padding:16px}
-  input,button{font-size:16px;padding:12px;width:100%;box-sizing:border-box;margin:4px 0}
+  input,button,select{font-size:16px;padding:12px;width:100%;box-sizing:border-box;margin:4px 0}
   iframe{width:100%;height:320px;border:0;margin-top:8px}
 </style>
 </head>
 <body>
 <h1>Find My Device</h1>
 <input id="key" type="password" placeholder="Device key">
+<select id="device" aria-label="Device"></select>
 <button id="locate">Locate</button>
 <button id="ring">Ring</button>
 <p id="status">Enter your device key.</p>
@@ -24,7 +25,8 @@ $('key').value = sessionStorage.getItem('key') || '';
 let shown = 0;
 
 async function api(action, body) {
-  const r = await fetch('/api/device?action=' + action, {
+  const query = new URLSearchParams({ action, device: $('device').value || 'phone' });
+  const r = await fetch('/api/device?' + query, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: 'Bearer ' + $('key').value, 'Content-Type': 'application/json' },
     body: body && JSON.stringify(body)
@@ -37,10 +39,23 @@ async function api(action, body) {
 async function refresh() {
   if (!$('key').value) return;
   try {
+    const { devices } = await api('devices');
+    const current = $('device').value;
+    if (devices.join() !== [...$('device').options].map((o) => o.value).join()) {
+      $('device').replaceChildren(...devices.map((name) => new Option(name)));
+      if (devices.includes(current)) $('device').value = current;
+    }
+    const selected = $('device').value;
     const { location: l, seen } = await api('location');
+    if (selected !== $('device').value) return;
     sessionStorage.setItem('key', $('key').value);
     const online = seen ? 'Phone last checked in ' + new Date(seen).toLocaleString() : 'Phone has not checked in yet';
-    if (!l) { $('status').textContent = online; return; }
+    if (!l) {
+      $('map').hidden = $('link').hidden = true;
+      shown = 0;
+      $('status').textContent = online;
+      return;
+    }
     $('status').textContent = `${online}. Location from ${new Date(l.time).toLocaleString()}, ±${Math.round(l.accuracy)} m, battery ${l.battery}%.`;
     if (l.time !== shown) {
       shown = l.time;
@@ -62,6 +77,11 @@ async function send(command) {
 $('locate').onclick = () => send('locate');
 $('ring').onclick = () => send('ring');
 $('key').onchange = refresh;
+$('device').onchange = () => {
+  shown = 0;
+  $('map').hidden = $('link').hidden = true;
+  refresh();
+};
 refresh();
 setInterval(refresh, 10000);
 </script>
