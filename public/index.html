@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find My Device</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;padding:16px}
+  input,button{font-size:16px;padding:12px;width:100%;box-sizing:border-box;margin:4px 0}
+  iframe{width:100%;height:320px;border:0;margin-top:8px}
+</style>
+</head>
+<body>
+<h1>Find My Device</h1>
+<input id="key" type="password" placeholder="Device key">
+<button id="locate">Locate</button>
+<button id="ring">Ring</button>
+<p id="status">Enter your device key.</p>
+<iframe id="map" title="Map" hidden></iframe>
+<p><a id="link" target="_blank" rel="noopener" hidden>Open in Google Maps</a></p>
+<script>
+const $ = (id) => document.getElementById(id);
+$('key').value = sessionStorage.getItem('key') || '';
+let shown = 0;
+
+async function api(action, body) {
+  const r = await fetch('/api/device?action=' + action, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + $('key').value, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+
+async function refresh() {
+  if (!$('key').value) return;
+  try {
+    const { location: l, seen } = await api('location');
+    sessionStorage.setItem('key', $('key').value);
+    const online = seen ? 'Phone last checked in ' + new Date(seen).toLocaleString() : 'Phone has not checked in yet';
+    if (!l) { $('status').textContent = online; return; }
+    $('status').textContent = `${online}. Location from ${new Date(l.time).toLocaleString()}, ±${Math.round(l.accuracy)} m, battery ${l.battery}%.`;
+    if (l.time !== shown) {
+      shown = l.time;
+      const d = 0.005;
+      $('map').src = `https://www.openstreetmap.org/export/embed.html?bbox=${l.lng-d},${l.lat-d},${l.lng+d},${l.lat+d}&marker=${l.lat},${l.lng}`;
+      $('link').href = `https://maps.google.com/?q=${l.lat},${l.lng}`;
+      $('map').hidden = $('link').hidden = false;
+    }
+  } catch (e) { $('status').textContent = e.message; }
+}
+
+async function send(command) {
+  try {
+    await api('command', { command });
+    $('status').textContent = 'Sent. The phone checks every 30 seconds.';
+  } catch (e) { $('status').textContent = e.message; }
+}
+
+$('locate').onclick = () => send('locate');
+$('ring').onclick = () => send('ring');
+$('key').onchange = refresh;
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>
